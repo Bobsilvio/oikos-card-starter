@@ -5,7 +5,11 @@ description: >
   dashboard using this starter kit. Cards are React+Vite ESM bundles with
   the SDK injected from window.__OIKOS_SDK__. Load this skill when the user
   is working inside `oikos-card-starter/` and asks to create, modify, or
-  package a card.
+  package a card — that is, when the card will be DISTRIBUTED (Store,
+  premium, translations, versioning). For a card that just has to appear on
+  the user's own dashboard there is a shorter path that needs no repo and no
+  build: the Oikos MCP (Store -> Card development), which carries its own
+  rules and template. See section 0 before starting.
 ---
 
 # Oikos Card Starter — AI Agent Skill
@@ -19,6 +23,41 @@ description: >
 This repo is a **starter kit** for creating independent Oikos community cards
 outside the official `oikos-cards` repo. The user clones, edits one card at a
 time in `cards/<id>/`, builds with Vite, packs into a ZIP, and distributes.
+
+---
+
+## 0. Two ways to build a card — pick the right one first
+
+Since Oikos 2.6.78 there are **two** paths. Reading the wrong one wastes a lot of
+effort, so choose before you start.
+
+### A — The MCP path *(no repo, no build)*
+
+For someone who just wants a card **on their own dashboard**.
+
+The user turns on **Store → Card development** in Oikos, pastes a token into their
+Claude config, and asks for the card in plain language. Claude reads their real
+entities, writes the card and installs it. Nothing is cloned, nothing is compiled.
+
+Cards on this path are **plain ESM without JSX** — `React.createElement`, with the
+SDK taken from `window.__OIKOS_SDK__`. That is precisely what removes the build
+step: the file runs as-is. The rules and a starting template are served by the
+MCP itself (`oikos_card_template`), so **this skill is not needed there**.
+
+Use it when: one dashboard, one person, fast iteration.
+
+### B — This repo *(what the rest of this file is about)*
+
+For a card that will be **distributed**: published to the Store, sold as premium,
+translated, versioned, changelogged, packed into a ZIP for other people.
+
+Here JSX, Vite, i18n files, `manifest.json`, changelog and `npm run pack` all
+matter — and everything below applies.
+
+Use it when: the card leaves your own house.
+
+> **A card built on path A can be moved to path B later.** The logic carries over;
+> what gets added is JSX, translations, packaging and version discipline.
 
 ---
 
@@ -143,6 +182,7 @@ Use only theme CSS variables / `s.tokens.*` so they follow custom themes.
 - `id` regex: `^[a-z0-9][a-z0-9_-]{0,63}$` — lowercase, hyphens/underscores only.
   Namespaced IDs use `__` as the filesystem separator (e.g. `owner__card-name`).
 - `sdkVersion`: semver range checked by Store (`^1.1.0` for SDK 1.x).
+  The runtime SDK is currently **1.3.0** — see section 3c for what 1.2/1.3 added.
 - No fetches to **undeclared** external hosts — every external URL must be declared in
   `manifest.json` under `permissions.hosts` (or the Store will block the card).
 - No `auth.access_token` usage — never read the HA long-lived token from the dashboard.
@@ -595,6 +635,86 @@ data.forEach(item => {
 - [ ] No hooks inside `if`, `for`, or callbacks
 - [ ] Values needed by `useEffect`/`useMemo` deps computed via ternary above the early return
 - [ ] **Double-check `useMemo`** — most common mistake: placed after early return thinking it's "just a const"
+
+---
+
+## 3c. SDK 1.3 — beyond the basics
+
+`SDK_VERSION` is now **1.3.0**. `sdkVersion: "^1.1.0"` in the manifest still
+accepts it, but the following exist and are easy to miss. Import them from
+`@oikos/sdk` like everything else.
+
+### Entity states that read like Home Assistant does
+
+```js
+import { stateText } from '@oikos/sdk'
+
+stateText(state, { domain: 'binary_sensor', deviceClass: 'door' })  // → "Open"
+```
+
+Printing `state` raw is the classic bug: a door renders as `on` instead of
+`Open`, in every language. Use this for anything shown to a person.
+
+### Versioned card config — read this before using it
+
+```js
+const [cfg, setCfg] = useCardConfig(cardId, DEFAULT, { version: 2 })
+```
+
+Bump `version` when the **shape** of the config changes incompatibly. The hook
+migrates the old value across, and the data is stored under a different key
+(`oikos-card-cfg-<id>:v2`).
+
+> ⚠️ Only reach for this when the shape really breaks. A versioned card is
+> handled correctly by copy/duplicate since 2.6.78 — but any external tool that
+> assumes the plain key will not see the config. If a rename of the fields is
+> enough, prefer defaults and a migration inside the component.
+
+### The Home Assistant registry
+
+```js
+const { registry, available } = useBridge()
+registry.areas      // { area_id: { name } }
+registry.devices    // { device_id: { name, area_id } }
+registry.entities   // { entity_id: { name, icon, area_id } }
+```
+
+The only way to know which **room** an entity belongs to. `available` is false
+when the bridge is not installed — always handle that case.
+
+### Solar plants
+
+```js
+const plants = usePlants()                  // what the user configured
+const total  = aggregatePlants(plants, haStates)
+```
+
+Use these instead of asking the user for the same sensors the dashboard already
+knows about.
+
+### Adapting to a slow device
+
+```js
+const { motionDisabled, chartAnimActive } = useGraphicsQuality()
+```
+
+On a low-powered wall panel, skip the animations rather than stuttering.
+
+### Settings helpers
+
+- `EntityPickerModal` — the same entity picker used by built-in cards.
+- `useHaText` / `useHaNumber` / `useHaBool` / `useHaSelect` — two-way binding to
+  `input_*` helpers, with the write coalesced (never one call per keystroke).
+- `makeStyles` / `cx` — style composition alongside `useStyles`.
+
+### Other people's popups
+
+```js
+const panels = listPopupPanels()   // [{ id, title, direction }]
+```
+
+Lets a card open a popup panel the user has already built, instead of shipping
+its own.
 
 ---
 
