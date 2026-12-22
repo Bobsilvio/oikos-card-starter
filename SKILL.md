@@ -156,6 +156,9 @@ Rules:
 
 `defaultWidth`: `"sm" | "half" | "lg" | "full"`.
 
+Optional: `"screensaver": true` — the card draws its own screensaver version
+(see §3e), so the screensaver shows it without the generic glass panel.
+
 ### Package type — card, chip or badge
 
 A store package can be a **card** (default), a **chip** (Navbar pill) or a
@@ -295,6 +298,8 @@ import {
   getOverlayRoot,       // root for createPortal (popups)
   registerCardWatcher,  // HA-state-driven auto popups
   MdiIcon,              // <MdiIcon name="mdi:weather-sunny" size={20}/>
+  useCardSurface,       // SDK 1.5: { isScreensaver, theme } — see §3e
+  SsTile, SsAura, SS_ACCENT, // SDK 1.6: colour for the screensaver version — see §3e
 } from '@oikos/sdk'
 ```
 
@@ -715,6 +720,105 @@ const panels = listPopupPanels()   // [{ id, title, direction }]
 
 Lets a card open a popup panel the user has already built, instead of shipping
 its own.
+
+---
+
+## 3e. SDK 1.5 — the screensaver version of a card
+
+The same card can be placed on the dashboard **and** on the Oikos screensaver.
+On the screensaver it is seen from three metres, on top of a sky or a photo,
+and nobody touches it. A dashboard card dropped there as-is looks like a
+miniature dashboard (header, buttons, nested dark panels). Since SDK **1.5.0**
+(Oikos 2.6.98) a card can tell where it is drawn and render its own
+"seen from afar" version.
+
+```js
+import { useCardSurface } from '@oikos/sdk'
+
+// Oikos < SDK 1.5 has no useCardSurface: there the card is always "dashboard".
+// Chosen once at module load, so the hook order never changes.
+const NO_SURFACE = { isScreensaver: false, theme: 'dark' }
+const useSurface = typeof useCardSurface === 'function' ? useCardSurface : () => NO_SURFACE
+
+export default function MyCard({ cardId }) {
+  const surface = useSurface()          // { surface, isScreensaver, theme: 'dark'|'light', interactive }
+  const { getState } = useDashboard()
+  const [cfg] = useCardConfig(cardId || 'my-card', DEFAULT)
+  // ...every other hook...
+
+  // AFTER all hooks (hooks rules + obfuscator TDZ): the screensaver version.
+  if (surface.isScreensaver) {
+    const shadow = surface.theme === 'light' ? 'none' : '0 1px 3px rgba(0,0,0,.45), 0 0 18px rgba(0,0,0,.3)'
+    return (
+      <div style={{ padding: '18px 22px', color: 'var(--text-primary)', textShadow: shadow }}>
+        <div style={{ fontSize: 13, fontWeight: 600, letterSpacing: '.3em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+          {t('my.label')}
+        </div>
+        <div style={{ fontFamily: 'var(--ss-display, inherit)', fontWeight: 'var(--ss-display-w, 300)',
+                      letterSpacing: 'var(--ss-display-track, -0.03em)', fontSize: 56, lineHeight: 1.05 }}>
+          {value}
+        </div>
+      </div>
+    )
+  }
+  return /* normal dashboard card */
+}
+```
+
+And in `manifest.json`:
+
+```json
+"screensaver": true
+```
+
+With the flag the screensaver does **not** wrap the card in its generic glass
+panel: it only passes the ink colours, so the card must draw no container of
+its own. Without the flag the card still gets `useCardSurface()`, but sits in
+the glass panel.
+
+**Rules for the screensaver version**
+
+- No container (no background, border, rounded panel), no header, no buttons,
+  menus, toggles, sliders, tabs, week/month grids, charts with axes. Nothing
+  interactive (`interactive` is false).
+- Only the key information, **large**, readable from three metres: a small
+  uppercase tracked label, one big value in the screensaver font
+  (`var(--ss-display)` / `var(--ss-display-w)` / `var(--ss-display-track)`),
+  one or two secondary lines.
+- Text in `var(--text-primary)` / `--text-secondary` / `--text-muted`; text
+  shadow on dark themes (`theme === 'dark'`), none on light.
+- Must fit the card's natural width on the screensaver (~380 px): shrink long
+  names by length, `overflowWrap: 'anywhere'`.
+- The empty/idle state must still look intentional ("No events", "All
+  closed"), never blank. All strings via `useT()`, in every language the card
+  ships.
+- The early return goes after **every** hook, and any `const` it uses must be
+  declared above it.
+
+**Colour (SDK 1.6.0).** A screensaver version should not be white-on-grey:
+put the card's main icon in a coloured tile and wrap the content in `SsAura`,
+which makes the **big values fade into the card's colour** (coloured text; since
+Oikos 2.6.112 — before it drew a glow behind the card). SsAura recognises the big
+values by `fontFamily: 'var(--ss-display, …)'`, so write them with the screensaver
+display font as usual. Colour means something (water blue, money amber, sun
+yellow, energy green, alarm red) — use the shared palette:
+
+```js
+import { SsTile, SsAura, SS_ACCENT, MdiIcon } from '@oikos/sdk'
+// Older Oikos: these are undefined — fall back, declared before the component.
+const ACC  = SS_ACCENT || { water: '#38bdf8', money: '#f59e0b', energy: '#22c55e', alert: '#ef4444', neutral: '#94a3b8' }
+const Tile = typeof SsTile === 'function' ? SsTile
+  : ({ icon, color, size = 44 }) => <MdiIcon name={icon} size={Math.round(size * 0.6)} color={color} opacity={1}/>
+const Aura = typeof SsAura === 'function' ? SsAura : ({ children }) => <>{children}</>
+
+// in the screensaver branch
+<Aura color={ACC.water}>
+  <Tile icon="washing-machine" color={ACC.water} size={48}/>   {/* muted for idle states */}
+  …big value…
+</Aura>
+```
+
+Reference implementation: `raccolta-differenziata` in `oikos-cards-premium`.
 
 ---
 
